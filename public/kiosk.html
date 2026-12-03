@@ -16,7 +16,7 @@
     <form id="kiosk-login-form" class="center-card">
       <!-- Your logo — replace public/branding/logo.svg with your own (see
            README's "Customizing the kiosk's branding" section) -->
-      <img src="branding/kiosk-login-icon.png" alt="Virtual Front Desk" style="display:block;width:250px;max-width:60%;height:auto;margin:0 auto 12px;" />
+      <img src="branding/kiosk-login-icon.png" alt="Virtual Front Desk" style="display:block;width:150px;max-width:60%;height:auto;margin:0 auto 12px;" />
       <h2>Kiosk Sign-in</h2>
       <p class="sub">Enter this kiosk's password to sign in.</p>
       <input id="kiosk-login-input" type="password" placeholder="Kiosk password" maxlength="60" autocomplete="current-password" />
@@ -35,8 +35,8 @@
       <p class="sub">Tap below to start a video call with our Customer Service team.</p>
     </div>
     <button id="btn-start-call" class="start-call-btn" data-topic="Front Desk">
-      <!-- Replace public/branding/start-icon.svg to change this icon -->
-      <img class="dept-icon" src="branding/start-icon.svg" alt="" /><span>Start Video Call</span>
+      <!-- Replace public/branding/kiosk-start-icon.png to change this icon -->
+      <span style="display:flex;align-items:center;justify-content:center;width:120px;height:120px;border-radius:22px;background:#ffffff;flex:0 0 auto;"><img src="branding/kiosk-start-icon.png" alt="" style="width:100px;height:99px;object-fit:contain;" /></span><span>Start Video Call</span>
     </button>
     <p class="footnote">
       <span class="kiosk-id-footnote">Kiosk: <span id="kiosk-id-label"></span> · <button type="button" id="btn-kiosk-sign-out" class="link-btn-inline">Sign out</button></span>
