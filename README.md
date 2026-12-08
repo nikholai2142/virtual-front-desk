@@ -1548,3 +1548,7 @@ Agents can get a notification on Windows, Android or iPhone when a kiosk starts 
 
 The agent, admin and combined sign-in pages use the same background as the kiosk (`public/branding/background.jpg` with the same light wash, or the soft gradient when there is no image). Only the sign-in screen has it; the dashboards are unchanged.
 The sign-in pages also show `public/branding/login-icon.jpg` above the form; replace that file to change the picture.
+
+### Signing out
+
+Signing out of the admin or agent dashboard now returns to the unified sign-in page, `/login`.

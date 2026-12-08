@@ -1767,7 +1767,7 @@ document.getElementById('btn-sign-out').addEventListener('click', async () => {
   // Tell the server to stop notifying this device (wait briefly so it is sent before the socket closes).
   await Promise.race([pushDetachOnSignOut(), new Promise((r) => setTimeout(r, 800))]);
   try { if (ws) ws.close(); } catch { /* ignore */ }
-  location.reload();
+  location.replace('/login');
 });
 
 // ---- Restore a session after a page refresh, if one was saved ----

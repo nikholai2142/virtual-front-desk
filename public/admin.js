@@ -160,7 +160,7 @@ document.getElementById('login-form').addEventListener('submit', async (e) => {
 
 document.getElementById('btn-sign-out').addEventListener('click', () => {
   sessionStorage.removeItem(STORAGE_KEY);
-  location.reload();
+  location.replace('/login');
 });
 
 // ---- Dashboard ----
