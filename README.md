@@ -1552,3 +1552,7 @@ The sign-in pages also show `public/branding/login-icon.jpg` above the form; rep
 ### Signing out
 
 Signing out of the admin or agent dashboard now returns to the unified sign-in page, `/login`.
+
+### Agent chat: Enter to send
+
+In the agent chat reply box, Enter sends the message and Shift+Enter adds a new line.

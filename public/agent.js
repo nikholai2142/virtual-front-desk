@@ -1661,6 +1661,13 @@ document.querySelectorAll('.view-tab').forEach((btn) => {
   btn.addEventListener('click', () => switchView(btn.dataset.view));
 });
 
+// Chat reply box: Enter sends, Shift+Enter adds a new line (not while an IME is composing).
+document.getElementById('thread-reply-text').addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return;
+  e.preventDefault();
+  document.getElementById('thread-reply-form').requestSubmit();
+});
+
 document.getElementById('thread-reply-form').addEventListener('submit', (e) => {
   e.preventDefault();
   const textEl = document.getElementById('thread-reply-text');
