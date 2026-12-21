@@ -555,6 +555,9 @@ async function handleServerMessage(msg) {
       kchatOnState(msg.chat);
       break;
 
+    case 'kchat-name-required':
+      kc.guestName = ''; renderKchat();
+      break;
     case 'kchat-ended':
       kchatOnEnded();
       break;
@@ -1181,13 +1184,14 @@ if (storedKioskPassword) {
 // call. When the agent closes the session the server tells us and we drop
 // every message — the next guest never sees the previous conversation.
 let kchatPresets = ['I have a question', 'I need something for my room']; // replaced by the admin's list (see renderKchatPresets)
-const kc = { open: false, status: null, agentName: null, messages: [], ended: false, unread: 0 };
+const kc = { open: false, status: null, guestName: '', agentName: null, messages: [], ended: false, unread: 0 };
 const kcEl = (id) => document.getElementById(id);
 
 function kchatPhase() {
   if (kc.ended) return 'ended';
   if (kc.status === 'active') return 'live';
   if (kc.status === 'waiting') return 'waiting';
+  if (!kc.guestName) return 'name';
   return 'greet';
 }
 
@@ -1232,6 +1236,7 @@ function updateKchatVisibility() {
 function kchatOnState(chat) {
   const prevCount = kc.messages.length;
   kc.status = chat.status;
+  if (chat.guestName) kc.guestName = chat.guestName;
   kc.agentName = chat.agentName || null;
   kc.messages = chat.messages || [];
   kc.ended = false;
@@ -1242,6 +1247,7 @@ function kchatOnState(chat) {
 function kchatOnEnded() {
   const hadChat = kc.status !== null || kc.messages.length > 0;
   kc.status = null; kc.agentName = null; kc.messages = []; kc.unread = 0;
+  if (hadChat) { kc.guestName = ''; kcEl('kchat-name-input').value = ''; } // next guest is asked for a name again
   kcEl('kchat-lightbox').classList.add('hidden'); kcEl('kchat-lightbox-img').removeAttribute('src');
   kc.ended = hadChat && kc.open;
   if (!kc.open) kc.ended = false;
@@ -1256,7 +1262,8 @@ function renderKchat() {
   badge.classList.toggle('hidden', kc.unread === 0);
   badge.textContent = String(kc.unread);
   kcEl('kchat-title').textContent = phase === 'live' ? `Chat with ${kc.agentName || 'our team'}` : 'Chat with Customer Service';
-  kcEl('kchat-sub').textContent = phase === 'live' ? 'Customer Service · Online' : phase === 'waiting' ? 'Connecting…' : phase === 'ended' ? 'Chat ended' : 'We usually reply in a minute';
+  kcEl('kchat-sub').textContent = phase === 'live' ? 'Customer Service · Online' : phase === 'waiting' ? 'Connecting…' : phase === 'ended' ? 'Chat ended' : phase === 'name' ? 'Please tell us your name' : kc.guestName ? `Chatting as ${kc.guestName}` : 'We usually reply in a minute';
+  kcEl('kchat-name-form').classList.toggle('hidden', phase !== 'name');
 
   const box = kcEl('kchat-messages');
   box.textContent = '';
@@ -1290,14 +1297,14 @@ function renderKchat() {
   kcEl('kchat-quick').classList.toggle('hidden', phase !== 'greet' || kchatPresets.length === 0);
   kcEl('kchat-waiting').classList.toggle('hidden', phase !== 'waiting');
   kcEl('kchat-ended').classList.toggle('hidden', phase !== 'ended');
-  kcEl('kchat-form').classList.toggle('hidden', phase === 'ended');
+  kcEl('kchat-form').classList.toggle('hidden', phase === 'ended' || phase === 'name');
   box.scrollTop = box.scrollHeight;
 }
 
 function kchatSend(text) {
   text = String(text || '').trim();
   if (!text) return;
-  wsSend({ type: 'kchat-send', text });
+  wsSend({ type: 'kchat-send', text, guestName: kc.guestName });
 }
 
 kcEl('kchat-launcher-btn').addEventListener('click', () => { kc.open = true; kc.unread = 0; renderKchat(); });
@@ -1321,6 +1328,19 @@ kcEl('kchat-quick').addEventListener('click', (e) => {
   const b = e.target.closest('button');
   if (b) kchatSend(b.textContent);
 });
+kcEl('kchat-name-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const input = kcEl('kchat-name-input');
+  const name = input.value.replace(/\s+/g, ' ').trim().slice(0, 40);
+  const bad = !name;
+  input.classList.toggle('invalid', bad);
+  kcEl('kchat-name-error').classList.toggle('hidden', !bad);
+  if (bad) { input.focus(); return; }
+  kc.guestName = name;
+  renderKchat();
+  kcEl('kchat-input').focus();
+});
+kcEl('kchat-name-input').addEventListener('input', () => { kcEl('kchat-name-input').classList.remove('invalid'); kcEl('kchat-name-error').classList.add('hidden'); });
 kcEl('kchat-form').addEventListener('submit', (e) => {
   e.preventDefault();
   const input = kcEl('kchat-input');

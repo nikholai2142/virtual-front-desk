@@ -3026,12 +3026,12 @@ async function handleAdminApi(req, res, urlObj) {
     out.push('');
     for (const r of sessions) {
       out.push('='.repeat(72));
-      out.push(`Chat ${r.id}  |  Kiosk: ${r.kioskName}`);
+      out.push(`Chat ${r.id}  |  Kiosk: ${r.kioskName}${r.guestName ? ' (' + r.guestName + ')' : ''}`);
       out.push(`Started: ${fmt(r.startedAt)}   Taken by agent: ${fmt(r.takenAt)}   Closed: ${fmt(r.closedAt)}`);
       out.push(`Agent: ${r.agentName || '(not taken)'}   Closed by: ${r.closedBy || '-'}   Reason: ${r.reason || '-'}`);
       out.push('-'.repeat(72));
       for (const m of r.messages) {
-        const who = m.from === 'guest' ? 'Guest' : m.from === 'agent' ? `Agent (${m.agentName || r.agentName || '?'})` : 'System';
+        const who = m.from === 'guest' ? (r.guestName ? `Guest (${r.guestName})` : 'Guest') : m.from === 'agent' ? `Agent (${m.agentName || r.agentName || '?'})` : 'System';
         const body = (m.text || '').replace(/\r?\n/g, '\n' + ' '.repeat(23));
         out.push(`[${fmt(m.at)}] ${who}: ${body}${m.hadImage ? (m.text ? ' ' : '') + '[picture sent]' : ''}`);
       }
@@ -3331,7 +3331,10 @@ function handleGuestConnection(conn) {
       let s = kioskChats.get(kioskAccountId);
       const isNew = !s;
       if (isNew) {
-        s = { id: 'kc' + crypto.randomUUID().slice(0, 8), kioskId: kioskAccountId, kioskName: kioskName, agentId: null, agentName: null, createdAt: Date.now(), takenAt: null, messages: [], lastActivityAt: Date.now() };
+        // A guest name is required to open a chat. It lives on this session only and is gone when the session ends.
+        const guestName = cleanGuestName(msg.guestName);
+        if (!guestName) { conn.send({ type: 'kchat-name-required' }); return; }
+        s = { id: 'kc' + crypto.randomUUID().slice(0, 8), kioskId: kioskAccountId, kioskName: kioskName, guestName, agentId: null, agentName: null, createdAt: Date.now(), takenAt: null, messages: [], lastActivityAt: Date.now() };
         kioskChats.set(kioskAccountId, s);
       }
       kchatAddMessage(s, 'guest', text);
@@ -3425,16 +3428,18 @@ const KCHAT_WAIT_EXPIRY_MS = 30 * 60 * 1000;   // nobody took it
 const KCHAT_IDLE_EXPIRY_MS = 60 * 60 * 1000;   // no messages for an hour
 const KCHAT_AGENT_GRACE_MS = 30 * 1000;        // agent's tab refreshing / reconnecting
 
+const KCHAT_MAX_GUEST_NAME = 40;
+function cleanGuestName(v) { return String(v || '').replace(/\s+/g, ' ').trim().slice(0, KCHAT_MAX_GUEST_NAME); }
 function kchatView(s) {
   return {
-    id: s.id, kioskId: s.kioskId, kioskName: s.kioskName, status: s.agentId ? 'active' : 'waiting',
+    id: s.id, kioskId: s.kioskId, kioskName: s.kioskName, guestName: s.guestName || null, status: s.agentId ? 'active' : 'waiting',
     agentId: s.agentId, agentName: s.agentName, createdAt: s.createdAt, takenAt: s.takenAt,
     messages: s.messages,
   };
 }
 function sendKchatToKiosk(s) {
   const c = kioskSessions.get(s.kioskId);
-  if (c) c.send({ type: 'kchat-state', chat: { status: s.agentId ? 'active' : 'waiting', agentName: s.agentName, avatar: s.agentId ? avatarFor(s.agentId) : null, messages: s.messages } });
+  if (c) c.send({ type: 'kchat-state', chat: { status: s.agentId ? 'active' : 'waiting', guestName: s.guestName || null, agentName: s.agentName, avatar: s.agentId ? avatarFor(s.agentId) : null, messages: s.messages } });
 }
 function sendKchatToAgents(type, s, except) {
   for (const a of agentConns) if (a !== except) a.send({ type, chat: kchatView(s) });
@@ -3456,7 +3461,7 @@ function clearKioskChat(kioskId, reason, closer) {
   // Keep a text-only record for agents. A picture becomes a placeholder flag.
   if (s.messages.some((m) => m.from === 'guest')) {
     const record = {
-      id: s.id, kioskId: s.kioskId, kioskName: s.kioskName, startedAt: s.createdAt, takenAt: s.takenAt,
+      id: s.id, kioskId: s.kioskId, kioskName: s.kioskName, guestName: s.guestName || null, startedAt: s.createdAt, takenAt: s.takenAt,
       closedAt: Date.now(), agentName: s.agentName || null, closedBy: closer || null, reason,
       messages: s.messages.map((m) => ({ from: m.from, text: m.text, at: m.at, agentName: m.agentName, hadImage: m.image ? true : undefined })),
     };
@@ -3740,7 +3745,7 @@ function handleAgentConnection(conn) {
         kchatAddMessage(s, 'system', `${agentName} joined the chat`);
         // Everyone (including the taker's other tabs) learns who has it, so the alert disappears.
         // Everyone learns who has it (so the alert disappears); only the taker gets the messages.
-        for (const a of agentConns) a.send({ type: 'kchat-taken', chat: a.agentId === agentId ? kchatView(s) : { id: s.id, kioskName: s.kioskName, agentId: s.agentId, agentName: s.agentName, status: 'active', messages: [] } });
+        for (const a of agentConns) a.send({ type: 'kchat-taken', chat: a.agentId === agentId ? kchatView(s) : { id: s.id, kioskName: s.kioskName, guestName: s.guestName || null, agentId: s.agentId, agentName: s.agentName, status: 'active', messages: [] } });
         sendKchatToKiosk(s);
       } else {
         conn.send({ type: 'kchat-update', chat: kchatView(s) });

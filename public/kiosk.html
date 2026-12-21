@@ -291,6 +291,14 @@
         <button type="button">I have a question</button>
         <button type="button">I need something for my room</button>
       </div>
+      <form id="kchat-name-form" class="kchat-name hidden" novalidate>
+        <div class="kchat-name-title">Before we start</div>
+        <label for="kchat-name-input" class="kchat-name-label">Your name</label>
+        <input id="kchat-name-input" type="text" maxlength="40" autocomplete="off" placeholder="e.g. Sarah" aria-describedby="kchat-name-error kchat-name-note" />
+        <div id="kchat-name-error" class="kchat-name-error hidden" role="alert">Please enter your name to start the chat.</div>
+        <div id="kchat-name-note" class="kchat-name-note">Your name is only used for this chat and is cleared when it ends.</div>
+        <button type="submit" class="kchat-newbtn">Start chat</button>
+      </form>
       <div id="kchat-waiting" class="kchat-waiting hidden" role="status">Connecting you with our team. This usually takes under a minute.</div>
       <div id="kchat-ended" class="kchat-ended hidden">
         <div class="kchat-ended-title">This chat has ended</div>

@@ -1789,13 +1789,17 @@ if (storedAgentPassword) {
 
 function kchatMine() { return [...kioskChats.values()].find((c) => c.agentId === myAgentId && myAgentId); }
 
+/** "Lobby (Sarah)": kiosk name with the guest's name in brackets, when the guest gave one. */
+function kchatLabel(o) { return o.guestName ? `${o.kioskName} (${o.guestName})` : o.kioskName; }
+
 function kchatKioskGroups() {
   // One entry per kiosk that has a live chat or any saved history.
   const groups = new Map();
   const ensure = (id, name) => { if (!groups.has(id)) groups.set(id, { kioskId: id, kioskName: name, waiting: null, mine: null, foreign: null, last: null, lastAt: 0 }); return groups.get(id); };
-  kchatHistoryList.forEach((h) => { const g = ensure(h.kioskId, h.kioskName); if (h.closedAt >= g.lastAt) { g.lastAt = h.closedAt; g.last = h; } });
+  kchatHistoryList.forEach((h) => { const g = ensure(h.kioskId, h.kioskName); if (h.closedAt >= g.lastAt) { g.lastAt = h.closedAt; g.last = h; g.guestName = h.guestName || null; } });
   kioskChats.forEach((c) => {
     const g = ensure(c.kioskId, c.kioskName);
+    g.guestName = c.guestName || null;
     if (c.status === 'waiting') g.waiting = c;
     else if (c.agentId === myAgentId && myAgentId) g.mine = c;
     else g.foreign = c;
@@ -1818,7 +1822,7 @@ function renderKioskChatItems(list) {
       const div = document.createElement('div');
       div.className = 'chat-item kchat-item waiting';
       div.innerHTML = `
-        <div class="ci-top"><span class="ci-name"><span class="unread-dot"></span>${escapeHtml(c.kioskName)}</span><span class="ci-time">new</span></div>
+        <div class="ci-top"><span class="ci-name"><span class="unread-dot"></span>${escapeHtml(kchatLabel(c))}</span><span class="ci-time">new</span></div>
         <div class="ci-preview">${last ? escapeHtml(last.text) : ''}</div>
         <button type="button" class="btn btn-primary kchat-take">Take this chat</button>`;
       div.querySelector('.kchat-take').addEventListener('click', () => wsSend({ type: 'kchat-take', chatId: c.id }));
@@ -1844,7 +1848,7 @@ function renderKioskChatItems(list) {
     const div = document.createElement('div');
     div.className = 'chat-item kchat-item' + (g.kioskId === selectedKioskId ? ' selected' : '');
     div.innerHTML = `
-      <div class="ci-top"><span class="ci-name">${escapeHtml(g.kioskName)}</span><span class="kchat-chip ${cls}">${escapeHtml(chip)}</span></div>
+      <div class="ci-top"><span class="ci-name">${escapeHtml(kchatLabel(g))}</span><span class="kchat-chip ${cls}">${escapeHtml(chip)}</span></div>
       <div class="ci-preview">${escapeHtml(preview)}</div>
       <div class="ci-time">${escapeHtml(meta)}</div>`;
     div.addEventListener('click', () => {
@@ -1876,7 +1880,7 @@ function renderKioskThread(kioskId) {
   document.getElementById('thread-send-error').classList.add('hidden');
   document.getElementById('thread-platform-icon').textContent = '🟢';
   const mine = g.mine;
-  document.getElementById('thread-contact-label').textContent = `${g.kioskName} (kiosk guest chat)`;
+  document.getElementById('thread-contact-label').textContent = `${kchatLabel(g)} (kiosk guest chat)`;
   document.getElementById('btn-kchat-close').classList.toggle('hidden', !mine);
   document.getElementById('btn-kchat-attach').classList.toggle('hidden', !mine);
   document.getElementById('thread-reply-form').classList.toggle('hidden', !mine);
@@ -1886,12 +1890,12 @@ function renderKioskThread(kioskId) {
   const sessions = kchatHistoryList.filter((h) => h.kioskId === kioskId).sort((a, b) => a.closedAt - b.closedAt);
   let html = '';
   sessions.forEach((h) => {
-    html += `<div class="kchat-divider old"><span>Previous session · ${escapeHtml(fmt(h.startedAt))} to ${escapeHtml(new Date(h.closedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))}</span></div>`;
+    html += `<div class="kchat-divider old"><span>Previous session${h.guestName ? ' · ' + escapeHtml(h.guestName) : ''} · ${escapeHtml(fmt(h.startedAt))} to ${escapeHtml(new Date(h.closedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))}</span></div>`;
     html += h.messages.map((m) => kchatBubbleHtml(m, true)).join('');
     html += `<div class="kchat-closed-marker"><strong>Session closed</strong> ${h.closedBy ? 'by ' + escapeHtml(h.closedBy) : '(' + escapeHtml(h.reason || 'ended') + ')'} at ${escapeHtml(new Date(h.closedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))}. The kiosk was cleared for the next guest.</div>`;
   });
   if (mine) {
-    html += `<div class="kchat-divider new"><span>New session · ${escapeHtml(fmt(mine.createdAt))}</span></div>`;
+    html += `<div class="kchat-divider new"><span>New session${mine.guestName ? ' · ' + escapeHtml(mine.guestName) : ''} · ${escapeHtml(fmt(mine.createdAt))}</span></div>`;
     html += mine.messages.map((m) => kchatBubbleHtml(m, false)).join('');
   } else if (g.waiting) {
     html += '<div class="kchat-notice">A guest has started a new chat. Take it from the list to reply. You can still read earlier sessions above.</div>';
@@ -1922,7 +1926,7 @@ function updateKchatToast() {
   if (!next) { toast.classList.add('hidden'); toast.dataset.chatId = ''; return; }
   toast.dataset.chatId = next.id;
   const last = next.messages[next.messages.length - 1];
-  document.getElementById('kchat-toast-title').textContent = `New chat from ${next.kioskName}`;
+  document.getElementById('kchat-toast-title').textContent = `New chat from ${kchatLabel(next)}`;
   document.getElementById('kchat-toast-preview').textContent = last ? `"${last.text}"` : '';
   toast.classList.remove('hidden');
 }
