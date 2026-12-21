@@ -215,6 +215,25 @@
           <p class="stats-hint">Click an agent (or a bar above) for their full call history and recordings. The exports cover every agent currently shown below, for whichever date range is selected above.</p>
           <div id="stats-table" class="stats-table"></div>
         </section>
+
+        <section class="panel panel-full">
+          <div class="panel-head-row">
+            <h2>Kiosk chat history</h2>
+          </div>
+          <p class="stats-hint">Download closed kiosk chats as a text file, with the time of every message. Leave the dates empty for everything that is still kept.</p>
+          <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;">
+            <div class="filter-field">
+              <label for="kchat-export-from">From</label>
+              <input type="date" id="kchat-export-from" />
+            </div>
+            <div class="filter-field">
+              <label for="kchat-export-to">To</label>
+              <input type="date" id="kchat-export-to" />
+            </div>
+            <button type="button" id="btn-export-kchat-txt" class="btn-small">Export text file</button>
+          </div>
+          <p id="kchat-export-msg" class="stats-hint hidden"></p>
+        </section>
       </div>
 
       <!-- USER MANAGEMENT -->

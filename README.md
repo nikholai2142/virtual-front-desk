@@ -1556,3 +1556,7 @@ Signing out of the admin or agent dashboard now returns to the unified sign-in p
 ### Agent chat: Enter to send
 
 In the agent chat reply box, Enter sends the message and Shift+Enter adds a new line.
+
+## Exporting kiosk chat history to a text file
+
+Admin, Performance page, **Kiosk chat history**: pick optional From/To dates and click **Export text file**. The `.txt` has one block per closed chat (kiosk, started/taken/closed times, agent, who closed it and why) followed by every message with its timestamp and sender. Times are in the admin's own timezone. Only closed chats still kept in history are included; pictures are not stored and show as `[picture sent]`.

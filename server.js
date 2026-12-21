@@ -3003,6 +3003,52 @@ async function handleAdminApi(req, res, urlObj) {
   // the only behavior before that filter existed). `totals` is always live,
   // current-moment state (who's online/waiting/on a call right now), so it's
   // never affected by the filter.
+  // Kiosk chat history as a plain-text transcript (one block per closed chat,
+  // every message with its timestamp). from/to are ms timestamps on the chat's
+  // close time; tz is the admin's timezone offset in minutes (east positive) so
+  // times read in their local time.
+  if (urlObj.pathname === '/api/admin/kiosk-chats/export.txt' && req.method === 'GET') {
+    const sp = urlObj.searchParams;
+    const from = sp.get('from') ? Number(sp.get('from')) : null;
+    const to = sp.get('to') ? Number(sp.get('to')) : null;
+    const tzRaw = Number(sp.get('tz'));
+    const tz = Number.isFinite(tzRaw) ? tzRaw : 0;
+    const sign = tz < 0 ? '-' : '+';
+    const tzLabel = `UTC${sign}${String(Math.floor(Math.abs(tz) / 60)).padStart(2, '0')}:${String(Math.abs(tz) % 60).padStart(2, '0')}`;
+    const fmt = (t) => (t ? new Date(t + tz * 60000).toISOString().replace('T', ' ').slice(0, 19) : '-');
+    const sessions = kchatHistory.filter((r) => (!Number.isFinite(from) || r.closedAt >= from) && (!Number.isFinite(to) || r.closedAt <= to));
+    const out = [];
+    out.push('KIOSK CHAT HISTORY');
+    out.push(`Exported: ${fmt(Date.now())} (${tzLabel})`);
+    out.push(`Range: ${from ? fmt(from) : 'start'} to ${to ? fmt(to) : 'now'}`);
+    out.push(`Chats: ${sessions.length}`);
+    out.push('Pictures are not stored; they appear as [picture sent].');
+    out.push('');
+    for (const r of sessions) {
+      out.push('='.repeat(72));
+      out.push(`Chat ${r.id}  |  Kiosk: ${r.kioskName}`);
+      out.push(`Started: ${fmt(r.startedAt)}   Taken by agent: ${fmt(r.takenAt)}   Closed: ${fmt(r.closedAt)}`);
+      out.push(`Agent: ${r.agentName || '(not taken)'}   Closed by: ${r.closedBy || '-'}   Reason: ${r.reason || '-'}`);
+      out.push('-'.repeat(72));
+      for (const m of r.messages) {
+        const who = m.from === 'guest' ? 'Guest' : m.from === 'agent' ? `Agent (${m.agentName || r.agentName || '?'})` : 'System';
+        const body = (m.text || '').replace(/\r?\n/g, '\n' + ' '.repeat(23));
+        out.push(`[${fmt(m.at)}] ${who}: ${body}${m.hadImage ? (m.text ? ' ' : '') + '[picture sent]' : ''}`);
+      }
+      out.push('');
+    }
+    if (!sessions.length) out.push('(No closed chats in this range.)');
+    const buf = Buffer.from('\ufeff' + out.join('\r\n') + '\r\n', 'utf8');
+    res.writeHead(200, {
+      'Content-Type': 'text/plain; charset=utf-8',
+      'Content-Disposition': 'attachment; filename="kiosk-chats.txt"',
+      'Content-Length': buf.length,
+      'Cache-Control': 'no-store',
+    });
+    res.end(buf);
+    return;
+  }
+
   if (urlObj.pathname === '/api/admin/stats' && req.method === 'GET') {
     const fromParam = urlObj.searchParams.get('from');
     const toParam = urlObj.searchParams.get('to');

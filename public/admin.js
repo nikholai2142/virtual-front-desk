@@ -2454,3 +2454,35 @@ document.getElementById('recording-config-form').addEventListener('submit', asyn
     errEl.classList.remove('hidden');
   }
 });
+
+
+// ---- Kiosk chat history -> text file ----
+document.getElementById('btn-export-kchat-txt').addEventListener('click', async () => {
+  const btn = document.getElementById('btn-export-kchat-txt');
+  const msg = document.getElementById('kchat-export-msg');
+  const fromV = document.getElementById('kchat-export-from').value;
+  const toV = document.getElementById('kchat-export-to').value;
+  const q = new URLSearchParams({ tz: String(-new Date().getTimezoneOffset()) });
+  if (fromV) q.set('from', String(new Date(fromV + 'T00:00:00').getTime()));
+  if (toV) q.set('to', String(new Date(toV + 'T23:59:59.999').getTime()));
+  btn.disabled = true;
+  msg.classList.add('hidden');
+  try {
+    const res = await fetch('/api/admin/kiosk-chats/export.txt?' + q.toString(), { headers: { 'X-Admin-Password': adminPassword } });
+    if (!res.ok) throw new Error('request failed (' + res.status + ')');
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'kiosk-chats' + (fromV || toV ? '-' + (fromV || 'start') + '-to-' + (toV || 'now') : '') + '.txt';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch (err) {
+    msg.textContent = 'Could not export: ' + err.message;
+    msg.classList.remove('hidden');
+  } finally {
+    btn.disabled = false;
+  }
+});
