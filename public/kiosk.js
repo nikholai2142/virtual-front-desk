@@ -487,7 +487,7 @@ async function handleServerMessage(msg) {
       if (msg.reason === 'already-active') {
         showKioskLoginError('This kiosk is already signed in on another device. Sign it out there first, or ask an admin to force a sign-out.');
       } else {
-        showKioskLoginError('Incorrect kiosk password. Try again.');
+        showKioskLoginError(msg.reason === 'too-many-attempts' ? 'Too many wrong passwords. Please wait 10 minutes and try again.' : 'Incorrect kiosk password. Try again.');
       }
       break;
 
@@ -506,7 +506,7 @@ async function handleServerMessage(msg) {
       // Wrong password on the sign-out confirmation — stay signed in and
       // keep the modal open rather than treating this like a real sign-out.
       setKioskSignoutBusy(false);
-      setKioskSignoutMessage('Incorrect password.');
+      setKioskSignoutMessage(msg.reason === 'too-many-attempts' ? 'Too many wrong passwords. Please wait 10 minutes and try again.' : 'Incorrect password.');
       document.getElementById('kiosk-signout-input').value = '';
       document.getElementById('kiosk-signout-input').focus();
       break;

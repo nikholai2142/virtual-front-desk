@@ -141,6 +141,7 @@ async function attemptLogin(password, { silent = false } = {}) {
     sessionStorage.removeItem(STORAGE_KEY);
     if (!silent) {
       if (err.status === 401) showLoginError('Incorrect password.');
+      else if (err.status === 429) showLoginError('Too many wrong passwords. Please wait 10 minutes and try again.');
       else showLoginError('Could not reach the server. Please try again.');
     } else {
       setLoginBusy(false);

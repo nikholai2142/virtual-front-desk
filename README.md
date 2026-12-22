@@ -1564,3 +1564,13 @@ Admin, Performance page, **Kiosk chat history**: pick optional From/To dates and
 ## Kiosk chat: guest name
 
 Before a guest can start a kiosk chat they are asked for their name (required, up to 40 characters). The name belongs to that chat only: when the agent closes the session the kiosk clears it, so the next guest is asked again. Agents see it in brackets after the kiosk name everywhere that name appears, for example **Lobby (Sarah)**: the chat list, the "New chat" pop-up, the thread header and the session dividers. It is also saved with the chat history and shown in the text export (`Guest (Sarah): ...`).
+
+## Security measures
+
+- **Recording links** are signed and expire after one to two hours. Reload the dashboard for a fresh link. New recording file names end in a random code.
+- **Sign-in limit:** 10 different wrong passwords from one address within 10 minutes blocks further tries from that address until the 10 minutes pass. Repeating the same wrong password counts once, and a password that already worked from that address keeps working. Restarting the server clears the block.
+- **Visitor address:** proxy headers are used on Render, for local tunnels, or when `TRUST_PROXY=1` is set. Set it if you put your own reverse proxy on another machine in front of the server.
+- **Recording uploads** are accepted only from the agent who answered that call.
+- **Headers:** other sites cannot put these pages in a frame. HTTPS visitors get HSTS.
+
+Deploy when no call is in progress. Passwords are still stored as plain text.

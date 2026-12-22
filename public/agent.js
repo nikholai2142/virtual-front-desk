@@ -67,6 +67,7 @@ let kchatToastDismissed = new Set();
 let connectTimeoutHandle = null;
 const CONNECT_TIMEOUT_MS = 15 * 1000; // see kiosk.js for why this exists
 let recording = null; // active call-recording session, see startRecording() below
+const uploadTokens = new Map(); // callId -> token the server requires for recording uploads
 
 // ---- Screen wake lock ------------------------------------------------
 // Keeps the device's screen from auto-locking while signed in, so the ring
@@ -678,7 +679,7 @@ function handleServerMessage(msg) {
         reconnectTimer = null;
         showScreen('screen-login');
       }
-      showLoginError('Incorrect password. Try again.');
+      showLoginError(msg.reason === 'too-many-attempts' ? 'Too many wrong passwords. Please wait 10 minutes and try again.' : 'Incorrect password. Try again.');
       break;
 
     case 'queue-update':
@@ -716,6 +717,7 @@ function handleServerMessage(msg) {
 
     case 'call-assigned':
       currentCallId = msg.callId;
+      uploadTokens.set(msg.callId, msg.uploadToken);
       currentTopic = msg.topic;
       currentKioskId = msg.kioskId;
       currentLanguageLabel = msg.languageLabel || null;
@@ -1315,7 +1317,7 @@ function startRecording(callId) {
     canvas.height = preset.height || 2;
     const ctx = canvas.getContext('2d');
 
-    const rec = { callId, rafId: null, uploadChain: Promise.resolve(), seq: 0, mediaRecorder: null, audioCtx: null };
+    const rec = { callId, token: uploadTokens.get(callId), rafId: null, uploadChain: Promise.resolve(), seq: 0, mediaRecorder: null, audioCtx: null };
     recording = rec;
 
     const draw = () => {
@@ -1363,7 +1365,7 @@ function startRecording(callId) {
       const mySeq = rec.seq++;
       const blob = evt.data;
       rec.uploadChain = rec.uploadChain
-        .then(() => uploadRecordingChunk(rec.callId, mySeq, blob, rec.mimeType))
+        .then(() => uploadRecordingChunk(rec.callId, mySeq, blob, rec.mimeType, rec.token))
         .catch((e) => console.warn('Recording chunk upload failed:', e));
     };
     mediaRecorder.start(2000); // 2s chunks — bounds memory and limits data lost to a crash mid-call
@@ -1378,10 +1380,10 @@ function startRecording(callId) {
   }
 }
 
-async function uploadRecordingChunk(callId, seq, blob, mimeType) {
+async function uploadRecordingChunk(callId, seq, blob, mimeType, token) {
   await fetch(`/api/recordings/chunk?callId=${encodeURIComponent(callId)}&seq=${seq}`, {
     method: 'POST',
-    headers: { 'Content-Type': mimeType || 'video/webm' },
+    headers: { 'Content-Type': mimeType || 'video/webm', 'X-Upload-Token': token || '' },
     body: blob,
   });
 }
@@ -1406,7 +1408,7 @@ function stopRecording() {
     try {
       await fetch('/api/recordings/finish', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-Upload-Token': rec.token || '' },
         body: JSON.stringify({ callId: rec.callId }),
       });
       // The recording usually finishes uploading a moment after the call

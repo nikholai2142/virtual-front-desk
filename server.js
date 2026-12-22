@@ -20,6 +20,7 @@ const chat = require('./chat');
 const turn = require('./turn');
 const r2 = require('./r2');
 const push = require('./push');
+const security = require('./security');
 
 const PORT = process.env.PORT || 3000;
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -832,7 +833,7 @@ function serveStatic(req, res) {
   if (reqPath === '/login') reqPath = '/login.html';
   if (reqPath === '/sw.js') { /* service worker: served from the root so it can control /agent */ }
   const filePath = path.normalize(path.join(PUBLIC_DIR, reqPath));
-  if (!filePath.startsWith(PUBLIC_DIR)) {
+  if (!filePath.startsWith(PUBLIC_DIR + path.sep)) {
     res.writeHead(403).end('Forbidden');
     return;
   }
@@ -1976,7 +1977,7 @@ async function recordingForCall(callId) {
     return { missing: true, bytes: entry.bytes, mimeType: entry.mimeType };
   }
   return {
-    url: `/api/recordings/file/${encodeURIComponent(entry.filename)}`,
+    url: security.signedRecordingUrl(entry.filename, RECORDING_URL_TTL_SECONDS),
     bytes: entry.bytes,
     mimeType: entry.mimeType,
   };
@@ -1989,6 +1990,21 @@ const activeRecordings = new Map();
 // call running this long would be very unusual, but an open-ended upload
 // endpoint shouldn't be able to fill the disk.
 const MAX_RECORDING_BYTES = 750 * 1024 * 1024;
+
+// Upload token -> the call it may record. Handed only to the agent who answers
+// (see 'call-assigned'). Recordings in progress are keyed by this token too.
+const uploadTokens = new Map();
+const UPLOAD_TOKEN_TTL_MS = 12 * 3600 * 1000;
+function issueUploadToken(callId) {
+  for (const [t, v] of uploadTokens) if (Date.now() - v.at > UPLOAD_TOKEN_TTL_MS) uploadTokens.delete(t);
+  const token = crypto.randomBytes(24).toString('base64url');
+  uploadTokens.set(token, { callId, at: Date.now() });
+  return token;
+}
+function uploadAllowed(req, callId) {
+  const t = uploadTokens.get(String(req.headers['x-upload-token'] || ''));
+  return !!t && t.callId === callId && Date.now() - t.at <= UPLOAD_TOKEN_TTL_MS;
+}
 
 function pad2(n) {
   return String(n).padStart(2, '0');
@@ -2029,7 +2045,7 @@ function safeRecordingFilename(callId) {
   const now = new Date();
   const dateStamp = `${pad2(now.getDate())}${pad2(now.getMonth() + 1)}${now.getFullYear()}`;
   const timeStamp = `${pad2(now.getHours())}${pad2(now.getMinutes())}`;
-  const base = `${agentSlug}-${kioskSlug}-${dateStamp}-${timeStamp}`;
+  const base = `${agentSlug}-${kioskSlug}-${dateStamp}-${timeStamp}-${crypto.randomBytes(6).toString('hex')}`;
 
   // Two recordings can land on the same agent+kiosk+minute (the same agent
   // taking back-to-back calls at the same kiosk) — append a numeric suffix
@@ -2055,7 +2071,14 @@ async function handleRecordingChunk(req, res, urlObj) {
     return;
   }
 
-  let rec = activeRecordings.get(callId);
+  if (!uploadAllowed(req, callId)) {
+    req.resume();
+    sendJson(res, 403, { error: 'not allowed to upload for this call' });
+    return;
+  }
+
+  const token = String(req.headers['x-upload-token']);
+  let rec = activeRecordings.get(token);
   if (!rec) {
     const filename = safeRecordingFilename(callId);
     rec = {
@@ -2065,7 +2088,7 @@ async function handleRecordingChunk(req, res, urlObj) {
       startedAt: Date.now(),
       stream: fs.createWriteStream(path.join(RECORDINGS_DIR, filename)),
     };
-    activeRecordings.set(callId, rec);
+    activeRecordings.set(token, rec);
   }
 
   const chunks = [];
@@ -2103,14 +2126,17 @@ async function handleRecordingFinish(req, res) {
   let body;
   try { body = await readJsonBody(req); } catch { sendJson(res, 400, { error: 'invalid JSON' }); return; }
   const callId = Number(body.callId);
-  const rec = activeRecordings.get(callId);
+  if (!uploadAllowed(req, callId)) { sendJson(res, 403, { error: 'not allowed to upload for this call' }); return; }
+  const token = String(req.headers['x-upload-token']);
+  uploadTokens.delete(token); // one recording per token
+  const rec = activeRecordings.get(token);
   if (!rec) {
     // Nothing was ever uploaded for this call (e.g. it never actually
     // connected) — not an error, just nothing to finalize.
     sendJson(res, 200, { ok: true, recorded: false });
     return;
   }
-  activeRecordings.delete(callId);
+  activeRecordings.delete(token);
   await new Promise((resolve) => rec.stream.end(resolve));
 
   if (rec.bytes === 0) {
@@ -2158,11 +2184,15 @@ async function handleRecordingFinish(req, res) {
 }
 
 /** Serves a recording file with Range support, so the <video> player in the dashboards can seek. */
-function handleRecordingFile(req, res, rawFilename) {
+function handleRecordingFile(req, res, rawFilename, urlObj) {
   let filename;
   try { filename = decodeURIComponent(rawFilename); } catch { res.writeHead(400).end('bad request'); return; }
   if (!filename || filename.includes('/') || filename.includes('\\') || filename.includes('..')) {
     res.writeHead(400).end('bad request');
+    return;
+  }
+  if (!security.validRecordingLink(filename, urlObj.searchParams)) {
+    res.writeHead(403, { 'Content-Type': 'text/plain' }).end('This recording link has expired or is not valid. Reload the dashboard and open it again.');
     return;
   }
   const filePath = path.join(RECORDINGS_DIR, filename);
@@ -2306,10 +2336,10 @@ async function handleMessengerWebhookPost(req, res) {
 }
 
 async function handleAdminApi(req, res, urlObj) {
-  if (!ADMINS.some((a) => a.password === req.headers['x-admin-password'])) {
-    sendJson(res, 401, { error: 'unauthorized' });
-    return;
-  }
+  const adminPw = req.headers['x-admin-password'];
+  const gate = security.attempt(security.clientIp(req), adminPw, ADMINS.some((a) => a.password === adminPw));
+  if (gate === 'blocked') { sendJson(res, 429, { error: 'Too many wrong passwords. Try again in 10 minutes.' }); return; }
+  if (gate !== 'ok') { sendJson(res, 401, { error: 'unauthorized' }); return; }
 
   if (urlObj.pathname === '/api/admin/agents' && req.method === 'GET') {
     sendJson(res, 200, { agents: AGENTS });
@@ -3260,6 +3290,10 @@ function handleGuestConnection(conn) {
 
     if (msg.type === 'kiosk-login') {
       const match = KIOSKS.find((k) => k.password === String(msg.password || ''));
+      if (security.attempt(conn.ip, String(msg.password || ''), !!match) === 'blocked') {
+        conn.send({ type: 'kiosk-login-fail', reason: 'too-many-attempts' });
+        return;
+      }
       if (!match) {
         conn.send({ type: 'kiosk-login-fail', reason: 'invalid-credentials' });
         return;
@@ -3306,8 +3340,11 @@ function handleGuestConnection(conn) {
       // (or a prankster) could sign a kiosk out and leave it dead until
       // staff notice and walk over to re-enter the password themselves.
       const kiosk = KIOSKS.find((k) => k.id === kioskAccountId);
-      if (!kiosk || kiosk.password !== String(msg.password || '')) {
-        conn.send({ type: 'kiosk-logout-fail' });
+      const given = String(msg.password || '');
+      const right = !!kiosk && kiosk.password === given;
+      const gate = security.attempt(conn.ip, given, right);
+      if (gate === 'blocked' || !right) {
+        conn.send({ type: 'kiosk-logout-fail', reason: gate === 'blocked' ? 'too-many-attempts' : undefined });
         return;
       }
       clearKioskChat(kioskAccountId, 'kiosk signed out');
@@ -3524,6 +3561,10 @@ function handleAgentConnection(conn) {
 
     if (msg.type === 'agent-login') {
       const match = AGENTS.find((a) => a.password === String(msg.password || ''));
+      if (security.attempt(conn.ip, String(msg.password || ''), !!match) === 'blocked') {
+        conn.send({ type: 'agent-login-fail', reason: 'too-many-attempts' });
+        return;
+      }
       if (!match) {
         conn.send({ type: 'agent-login-fail' });
         return;
@@ -3665,6 +3706,7 @@ function handleAgentConnection(conn) {
       conn.send({
         type: 'call-assigned',
         callId,
+        uploadToken: issueUploadToken(callId),
         topic: call.topic,
         kioskId: call.kioskId,
         queuedAt: call.queuedAt,
@@ -3835,6 +3877,8 @@ function handleAgentConnection(conn) {
 // ======================================================================
 
 const server = http.createServer((req, res) => {
+  security.setSecurityHeaders(req, res);
+  if (!security.urlIsReadable(req.url)) { res.writeHead(400, { 'Content-Type': 'text/plain' }).end('Bad request'); return; }
   if (req.url === '/health') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ ok: true, queue: queue.length, activeCalls: calls.size, agents: agentConns.size }));
@@ -3873,6 +3917,8 @@ const server = http.createServer((req, res) => {
       const roles = [];
       if (pw && ADMINS.some((a) => a.password === pw)) roles.push('admin');
       if (pw && AGENTS.some((a) => a.password === pw)) roles.push('agent');
+      const gate = security.attempt(security.clientIp(req), pw, roles.length > 0);
+      if (gate === 'blocked') { sendJson(res, 429, { error: 'too_many_attempts' }); return; }
       if (!roles.length) await new Promise((r) => setTimeout(r, 800));
       sendJson(res, 200, { roles });
     }).catch(() => sendJson(res, 400, { error: 'invalid JSON' }));
@@ -3908,7 +3954,7 @@ const server = http.createServer((req, res) => {
   }
   const recordingFileMatch = urlObj.pathname.match(/^\/api\/recordings\/file\/([^/]+)$/);
   if (recordingFileMatch && req.method === 'GET') {
-    handleRecordingFile(req, res, recordingFileMatch[1]);
+    handleRecordingFile(req, res, recordingFileMatch[1], urlObj);
     return;
   }
   if (urlObj.pathname === '/webhooks/whatsapp') {
@@ -3945,6 +3991,8 @@ server.on('upgrade', (req, socket, head) => {
 
   socket.on('error', (err) => console.error('[upgrade] raw socket error:', err.message));
 
+  if (!security.urlIsReadable(req.url)) { socket.destroy(); return; }
+
   if (req.url.startsWith('/ws')) {
     const role = new URL(req.url, 'http://x').searchParams.get('role');
     const conn = acceptWebSocket(req, socket);
@@ -3952,6 +4000,7 @@ server.on('upgrade', (req, socket, head) => {
       console.error(`[upgrade] rejected ${req.url} — missing Sec-WebSocket-Key`);
       return;
     }
+    conn.ip = security.clientIp(req);
     console.log(`[upgrade] 101 handshake sent for role=${role}`);
     if (role === 'agent') handleAgentConnection(conn);
     else handleGuestConnection(conn);
