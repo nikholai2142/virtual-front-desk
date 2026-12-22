@@ -929,7 +929,7 @@ else:
 
 - **Admin accounts** — a panel at the top for managing who can sign in to
   this dashboard:
-  - **Add an admin** — enter a name and a password (at least 4
+  - **Add an admin** — enter a name and a password (at least 8
     characters); usable to sign in at `/admin` right away. Every admin
     account has identical full access — there are no separate roles or
     permission levels.
@@ -941,14 +941,14 @@ else:
   - **Remove an admin** — click "Remove" on their row (asks for
     confirmation first). Disabled on your own row and on the last
     remaining admin account — there's always at least one way in.
-- **Add an agent** — enter a name, a password (at least 4 characters,
+- **Add an agent** — enter a name, a password (at least 8 characters,
   letters/numbers/symbols all fine), and tick which language(s) they take
   calls in; it's added to the agent list immediately (agents can sign in
   at `/agent` right away, no restart needed).
 - **Remove an agent** — click "Remove" on any agent's row (asks for
   confirmation first).
 - **Change an agent's password** — click "Change password" on their row and
-  set a new one directly (at least 4 characters) — no need to wait for them
+  set a new one directly (at least 8 characters) — no need to wait for them
   to request a reset. They start using it on their next sign-in; any
   session they're already signed in on keeps working until they sign out
   or the connection drops.
@@ -961,7 +961,7 @@ else:
 - **Kiosk accounts** — a separate panel below Agents for managing the
   login each physical kiosk device signs in with:
   - **Add a kiosk** — enter a name (e.g. "Lobby", "Pool Deck") and a
-    password (at least 4 characters); it's usable at `/` right away.
+    password (at least 8 characters); it's usable at `/` right away.
   - **Remove a kiosk** — click "Remove" on its row (asks for confirmation
     first). If that account is currently signed in on a device, that
     device is immediately signed out.
@@ -1573,4 +1573,16 @@ Before a guest can start a kiosk chat they are asked for their name (required, u
 - **Recording uploads** are accepted only from the agent who answered that call.
 - **Headers:** other sites cannot put these pages in a frame. HTTPS visitors get HSTS.
 
-Deploy when no call is in progress. Passwords are still stored as plain text.
+Deploy when no call is in progress.
+
+### Passwords
+
+Passwords are stored as salted scrypt hashes (`passwordHash`). Nobody, admins included, can read one back; use **Change password** to set a new one. New passwords need at least 8 characters. Existing shorter ones keep working.
+
+On the first start, stored plain-text passwords are hashed automatically.
+
+**Back up first.** Copy your Redis values `vfd:agents`, `vfd:kiosks` and `vfd:admins` (or `agents.json`, `kiosks.json`, `admins.json`) before deploying. Rolling back to an older version needs that backup, because older code cannot read hashes. The backup holds readable passwords, so delete it once you are satisfied.
+
+**Locked out?** In the stored account record, add `"password": "a-new-password"` next to `passwordHash`, then restart the server. It is hashed on start.
+
+Change the default passwords (`letmein`, `alex1234`, `sam5678`, `lobby1234`). Seed files in your code repository, `admin.json` and the old Redis key `vfd:adminpassword` can still hold readable passwords; remove any real ones.

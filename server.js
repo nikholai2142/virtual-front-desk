@@ -21,6 +21,7 @@ const turn = require('./turn');
 const r2 = require('./r2');
 const push = require('./push');
 const security = require('./security');
+const passwords = require('./passwords');
 
 const PORT = process.env.PORT || 3000;
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -444,9 +445,32 @@ async function saveAdmins() {
   return store.persistAdmins(ADMINS);
 }
 
-/** The admin account whose password matches this request's auth header — always non-null once past the auth check in handleAdminApi. */
+/** The admin account that signed this request — always set once past the auth check in handleAdminApi. */
 function currentAdmin(req) {
-  return ADMINS.find((a) => a.password === req.headers['x-admin-password']);
+  return req.admin;
+}
+
+// ---- Passwords are stored only as hashes (see passwords.js) ------------
+const hashPassword = (pw) => passwords.hash(pw, AGENTS, KIOSKS, ADMINS);
+async function setPassword(record, pw) {
+  record.passwordHash = await hashPassword(pw);
+  delete record.password;
+}
+const publicList = (list) => list.map(passwords.publicRecord);
+const publicKiosks = () => KIOSKS.map((k) => ({ ...passwords.publicRecord(k), sessionActive: kioskSessions.has(k.id) }));
+
+/**
+ * Hashes any record that still has a plain `password`: older data, the default
+ * accounts, or a password typed into the stored data by hand to recover access.
+ */
+async function hashStoredPasswords(list) {
+  let changed = 0;
+  for (const record of list) {
+    if (record.password === undefined) continue;
+    await setPassword(record, String(record.password));
+    changed += 1;
+  }
+  return changed;
 }
 
 /**
@@ -2337,12 +2361,13 @@ async function handleMessengerWebhookPost(req, res) {
 
 async function handleAdminApi(req, res, urlObj) {
   const adminPw = req.headers['x-admin-password'];
-  const gate = security.attempt(security.clientIp(req), adminPw, ADMINS.some((a) => a.password === adminPw));
+  const { result: gate, match: admin } = await security.check(security.clientIp(req), adminPw, () => passwords.find(ADMINS, adminPw));
   if (gate === 'blocked') { sendJson(res, 429, { error: 'Too many wrong passwords. Try again in 10 minutes.' }); return; }
   if (gate !== 'ok') { sendJson(res, 401, { error: 'unauthorized' }); return; }
+  req.admin = admin;
 
   if (urlObj.pathname === '/api/admin/agents' && req.method === 'GET') {
-    sendJson(res, 200, { agents: AGENTS });
+    sendJson(res, 200, { agents: publicList(AGENTS) });
     return;
   }
 
@@ -2352,12 +2377,12 @@ async function handleAdminApi(req, res, urlObj) {
     const name = String(body.name || '').trim().slice(0, 60);
     const password = String(body.password || '').trim().slice(0, 60);
     if (!name || !password) { sendJson(res, 400, { error: 'name and password are both required' }); return; }
-    if (password.length < 4) { sendJson(res, 400, { error: 'password must be at least 4 characters' }); return; }
-    if (AGENTS.some((a) => a.password === password)) { sendJson(res, 409, { error: 'that password is already in use' }); return; }
+    if (password.length < passwords.MIN_NEW_LENGTH) { sendJson(res, 400, { error: 'password must be at least 8 characters' }); return; }
+    if (await passwords.find(AGENTS, password)) { sendJson(res, 409, { error: 'that password is already in use' }); return; }
     const languages = normalizeLanguages(body.languages);
-    AGENTS.push({ id: crypto.randomUUID(), name, password, languages: languages.length ? languages : [DEFAULT_LANGUAGE] });
+    AGENTS.push({ id: crypto.randomUUID(), name, passwordHash: await hashPassword(password), languages: languages.length ? languages : [DEFAULT_LANGUAGE] });
     const persisted = await saveAgents();
-    sendJson(res, 201, { agents: AGENTS, persisted, persistenceConfigured: store.configured, languages: supportedLanguages() });
+    sendJson(res, 201, { agents: publicList(AGENTS), persisted, persistenceConfigured: store.configured, languages: supportedLanguages() });
     return;
   }
 
@@ -2368,7 +2393,7 @@ async function handleAdminApi(req, res, urlObj) {
     AGENTS = AGENTS.filter((a) => a.id !== id);
     if (AGENTS.length === before) { sendJson(res, 404, { error: 'no agent with that id' }); return; }
     const persisted = await saveAgents();
-    sendJson(res, 200, { agents: AGENTS, persisted, persistenceConfigured: store.configured });
+    sendJson(res, 200, { agents: publicList(AGENTS), persisted, persistenceConfigured: store.configured });
     return;
   }
 
@@ -2387,7 +2412,7 @@ async function handleAdminApi(req, res, urlObj) {
     if (!languages.length) { sendJson(res, 400, { error: 'at least one language is required' }); return; }
     agent.languages = languages;
     const persisted = await saveAgents();
-    sendJson(res, 200, { agents: AGENTS, persisted, persistenceConfigured: store.configured });
+    sendJson(res, 200, { agents: publicList(AGENTS), persisted, persistenceConfigured: store.configured });
     return;
   }
 
@@ -2403,14 +2428,14 @@ async function handleAdminApi(req, res, urlObj) {
     let body;
     try { body = await readJsonBody(req); } catch { sendJson(res, 400, { error: 'invalid JSON' }); return; }
     const password = String(body.password || '').trim().slice(0, 60);
-    if (password.length < 4) { sendJson(res, 400, { error: 'password must be at least 4 characters' }); return; }
-    if (AGENTS.some((a) => a.id !== id && a.password === password)) {
+    if (password.length < passwords.MIN_NEW_LENGTH) { sendJson(res, 400, { error: 'password must be at least 8 characters' }); return; }
+    if (await passwords.find(AGENTS.filter((a) => a.id !== id), password)) {
       sendJson(res, 409, { error: 'that password is already in use by another agent' });
       return;
     }
-    agent.password = password;
+    await setPassword(agent, password);
     const persisted = await saveAgents();
-    sendJson(res, 200, { agents: AGENTS, persisted, persistenceConfigured: store.configured });
+    sendJson(res, 200, { agents: publicList(AGENTS), persisted, persistenceConfigured: store.configured });
     return;
   }
 
@@ -2434,7 +2459,7 @@ async function handleAdminApi(req, res, urlObj) {
   // was powered off without signing out first).
   if (urlObj.pathname === '/api/admin/kiosks' && req.method === 'GET') {
     sendJson(res, 200, {
-      kiosks: KIOSKS.map((k) => ({ ...k, sessionActive: kioskSessions.has(k.id) })),
+      kiosks: publicKiosks(),
     });
     return;
   }
@@ -2445,13 +2470,13 @@ async function handleAdminApi(req, res, urlObj) {
     const name = String(body.name || '').trim().slice(0, 60);
     const password = String(body.password || '').trim().slice(0, 60);
     if (!name || !password) { sendJson(res, 400, { error: 'name and password are both required' }); return; }
-    if (password.length < 4) { sendJson(res, 400, { error: 'password must be at least 4 characters' }); return; }
-    if (KIOSKS.some((k) => k.password === password)) { sendJson(res, 409, { error: 'that password is already in use' }); return; }
-    const kiosk = { id: crypto.randomUUID(), name, password, groupId: null };
+    if (password.length < passwords.MIN_NEW_LENGTH) { sendJson(res, 400, { error: 'password must be at least 8 characters' }); return; }
+    if (await passwords.find(KIOSKS, password)) { sendJson(res, 409, { error: 'that password is already in use' }); return; }
+    const kiosk = { id: crypto.randomUUID(), name, passwordHash: await hashPassword(password), groupId: null };
     KIOSKS.push(kiosk);
     const persisted = await saveKiosks();
     sendJson(res, 201, {
-      kiosks: KIOSKS.map((k) => ({ ...k, sessionActive: kioskSessions.has(k.id) })),
+      kiosks: publicKiosks(),
       persisted,
       persistenceConfigured: store.configured,
     });
@@ -2473,7 +2498,7 @@ async function handleAdminApi(req, res, urlObj) {
     }
     const persisted = await saveKiosks();
     sendJson(res, 200, {
-      kiosks: KIOSKS.map((k) => ({ ...k, sessionActive: kioskSessions.has(k.id) })),
+      kiosks: publicKiosks(),
       persisted,
       persistenceConfigured: store.configured,
     });
@@ -2504,7 +2529,7 @@ async function handleAdminApi(req, res, urlObj) {
     const activeConn = kioskSessions.get(id);
     if (activeConn) activeConn.send({ type: 'kiosk-branding-updated', branding: brandingForKiosk(kiosk) });
     sendJson(res, 200, {
-      kiosks: KIOSKS.map((k) => ({ ...k, sessionActive: kioskSessions.has(k.id) })),
+      kiosks: publicKiosks(),
       persisted,
       persistenceConfigured: store.configured,
     });
@@ -2662,12 +2687,12 @@ async function handleAdminApi(req, res, urlObj) {
     let body;
     try { body = await readJsonBody(req); } catch { sendJson(res, 400, { error: 'invalid JSON' }); return; }
     const password = String(body.password || '').trim().slice(0, 60);
-    if (password.length < 4) { sendJson(res, 400, { error: 'password must be at least 4 characters' }); return; }
-    if (KIOSKS.some((k) => k.id !== id && k.password === password)) {
+    if (password.length < passwords.MIN_NEW_LENGTH) { sendJson(res, 400, { error: 'password must be at least 8 characters' }); return; }
+    if (await passwords.find(KIOSKS.filter((k) => k.id !== id), password)) {
       sendJson(res, 409, { error: 'that password is already in use by another kiosk' });
       return;
     }
-    kiosk.password = password;
+    await setPassword(kiosk, password);
     const persisted = await saveKiosks();
     const activeConn = kioskSessions.get(id);
     if (activeConn) {
@@ -2677,7 +2702,7 @@ async function handleAdminApi(req, res, urlObj) {
       kioskSessions.delete(id);
     }
     sendJson(res, 200, {
-      kiosks: KIOSKS.map((k) => ({ ...k, sessionActive: kioskSessions.has(k.id) })),
+      kiosks: publicKiosks(),
       persisted,
       persistenceConfigured: store.configured,
     });
@@ -2916,13 +2941,13 @@ async function handleAdminApi(req, res, urlObj) {
     const me = currentAdmin(req);
     const currentPassword = String(body.currentPassword || '');
     const newPassword = String(body.newPassword || '').trim().slice(0, 60);
-    if (currentPassword !== me.password) { sendJson(res, 401, { error: 'current password is incorrect' }); return; }
-    if (newPassword.length < 4) { sendJson(res, 400, { error: 'new password must be at least 4 characters' }); return; }
-    if (ADMINS.some((a) => a.id !== me.id && a.password === newPassword)) {
+    if (!(await passwords.find([me], currentPassword))) { sendJson(res, 401, { error: 'current password is incorrect' }); return; }
+    if (newPassword.length < passwords.MIN_NEW_LENGTH) { sendJson(res, 400, { error: 'new password must be at least 8 characters' }); return; }
+    if (await passwords.find(ADMINS.filter((a) => a.id !== me.id), newPassword)) {
       sendJson(res, 409, { error: 'that password is already in use by another admin' });
       return;
     }
-    me.password = newPassword;
+    await setPassword(me, newPassword);
     const persisted = await saveAdmins();
     sendJson(res, 200, { ok: true, persisted, persistenceConfigured: store.configured });
     return;
@@ -2933,7 +2958,7 @@ async function handleAdminApi(req, res, urlObj) {
   // access; the only special rule is that an admin can't remove their own
   // account, or the last remaining one, so nobody locks everyone out.
   if (urlObj.pathname === '/api/admin/admins' && req.method === 'GET') {
-    sendJson(res, 200, { admins: ADMINS, meId: currentAdmin(req).id });
+    sendJson(res, 200, { admins: publicList(ADMINS), meId: currentAdmin(req).id });
     return;
   }
 
@@ -2943,11 +2968,11 @@ async function handleAdminApi(req, res, urlObj) {
     const name = String(body.name || '').trim().slice(0, 60);
     const password = String(body.password || '').trim().slice(0, 60);
     if (!name || !password) { sendJson(res, 400, { error: 'name and password are both required' }); return; }
-    if (password.length < 4) { sendJson(res, 400, { error: 'password must be at least 4 characters' }); return; }
-    if (ADMINS.some((a) => a.password === password)) { sendJson(res, 409, { error: 'that password is already in use' }); return; }
-    ADMINS.push({ id: crypto.randomUUID(), name, password });
+    if (password.length < passwords.MIN_NEW_LENGTH) { sendJson(res, 400, { error: 'password must be at least 8 characters' }); return; }
+    if (await passwords.find(ADMINS, password)) { sendJson(res, 409, { error: 'that password is already in use' }); return; }
+    ADMINS.push({ id: crypto.randomUUID(), name, passwordHash: await hashPassword(password) });
     const persisted = await saveAdmins();
-    sendJson(res, 201, { admins: ADMINS, persisted, persistenceConfigured: store.configured });
+    sendJson(res, 201, { admins: publicList(ADMINS), persisted, persistenceConfigured: store.configured });
     return;
   }
 
@@ -2961,7 +2986,7 @@ async function handleAdminApi(req, res, urlObj) {
     ADMINS = ADMINS.filter((a) => a.id !== id);
     if (ADMINS.length === before) { sendJson(res, 404, { error: 'no admin account with that id' }); return; }
     const persisted = await saveAdmins();
-    sendJson(res, 200, { admins: ADMINS, persisted, persistenceConfigured: store.configured });
+    sendJson(res, 200, { admins: publicList(ADMINS), persisted, persistenceConfigured: store.configured });
     return;
   }
 
@@ -2973,14 +2998,14 @@ async function handleAdminApi(req, res, urlObj) {
     let body;
     try { body = await readJsonBody(req); } catch { sendJson(res, 400, { error: 'invalid JSON' }); return; }
     const password = String(body.password || '').trim().slice(0, 60);
-    if (password.length < 4) { sendJson(res, 400, { error: 'password must be at least 4 characters' }); return; }
-    if (ADMINS.some((a) => a.id !== id && a.password === password)) {
+    if (password.length < passwords.MIN_NEW_LENGTH) { sendJson(res, 400, { error: 'password must be at least 8 characters' }); return; }
+    if (await passwords.find(ADMINS.filter((a) => a.id !== id), password)) {
       sendJson(res, 409, { error: 'that password is already in use by another admin' });
       return;
     }
-    admin.password = password;
+    await setPassword(admin, password);
     const persisted = await saveAdmins();
-    sendJson(res, 200, { admins: ADMINS, persisted, persistenceConfigured: store.configured });
+    sendJson(res, 200, { admins: publicList(ADMINS), persisted, persistenceConfigured: store.configured });
     return;
   }
 
@@ -2997,22 +3022,22 @@ async function handleAdminApi(req, res, urlObj) {
     let body;
     try { body = await readJsonBody(req); } catch { sendJson(res, 400, { error: 'invalid JSON' }); return; }
     const newPassword = String(body.newPassword || '').trim().slice(0, 60);
-    if (newPassword.length < 4) { sendJson(res, 400, { error: 'a new password of at least 4 characters is required' }); return; }
+    if (newPassword.length < passwords.MIN_NEW_LENGTH) { sendJson(res, 400, { error: 'a new password of at least 8 characters is required' }); return; }
     if (!entry.agentId) {
       sendJson(res, 400, { error: 'this request has no matching agent on file — add or rename the agent first, or dismiss the request' });
       return;
     }
     const agent = AGENTS.find((a) => a.id === entry.agentId);
     if (!agent) { sendJson(res, 404, { error: 'that agent no longer exists' }); return; }
-    if (AGENTS.some((a) => a.id !== agent.id && a.password === newPassword)) {
+    if (await passwords.find(AGENTS.filter((a) => a.id !== agent.id), newPassword)) {
       sendJson(res, 409, { error: 'that password is already in use by another agent' });
       return;
     }
-    agent.password = newPassword;
+    await setPassword(agent, newPassword);
     entry.status = 'resolved';
     entry.resolvedAt = Date.now();
     const persisted = await saveAgents();
-    sendJson(res, 200, { agents: AGENTS, persisted, persistenceConfigured: store.configured });
+    sendJson(res, 200, { agents: publicList(AGENTS), persisted, persistenceConfigured: store.configured });
     return;
   }
 
@@ -3289,8 +3314,10 @@ function handleGuestConnection(conn) {
     try { msg = JSON.parse(raw); } catch { return; }
 
     if (msg.type === 'kiosk-login') {
-      const match = KIOSKS.find((k) => k.password === String(msg.password || ''));
-      if (security.attempt(conn.ip, String(msg.password || ''), !!match) === 'blocked') {
+      const given = String(msg.password || '');
+      const { result, match } = await security.check(conn.ip, given, () => passwords.find(KIOSKS, given));
+      if (!conn.alive) return; // closed while we were checking: don't register a dead connection
+      if (result === 'blocked') {
         conn.send({ type: 'kiosk-login-fail', reason: 'too-many-attempts' });
         return;
       }
@@ -3341,9 +3368,8 @@ function handleGuestConnection(conn) {
       // staff notice and walk over to re-enter the password themselves.
       const kiosk = KIOSKS.find((k) => k.id === kioskAccountId);
       const given = String(msg.password || '');
-      const right = !!kiosk && kiosk.password === given;
-      const gate = security.attempt(conn.ip, given, right);
-      if (gate === 'blocked' || !right) {
+      const { result: gate } = await security.check(conn.ip, given, () => passwords.find(kiosk ? [kiosk] : [], given));
+      if (gate !== 'ok') {
         conn.send({ type: 'kiosk-logout-fail', reason: gate === 'blocked' ? 'too-many-attempts' : undefined });
         return;
       }
@@ -3560,8 +3586,10 @@ function handleAgentConnection(conn) {
     console.log('[agent] received message type:', msg.type);
 
     if (msg.type === 'agent-login') {
-      const match = AGENTS.find((a) => a.password === String(msg.password || ''));
-      if (security.attempt(conn.ip, String(msg.password || ''), !!match) === 'blocked') {
+      const given = String(msg.password || '');
+      const { result, match } = await security.check(conn.ip, given, () => passwords.find(AGENTS, given));
+      if (!conn.alive) return;
+      if (result === 'blocked') {
         conn.send({ type: 'agent-login-fail', reason: 'too-many-attempts' });
         return;
       }
@@ -3648,19 +3676,19 @@ function handleAgentConnection(conn) {
       const agent = AGENTS.find((a) => a.id === agentId);
       const currentPassword = String(msg.currentPassword || '');
       const newPassword = String(msg.newPassword || '').trim().slice(0, 60);
-      if (!agent || agent.password !== currentPassword) {
+      if (!agent || !(await passwords.find([agent], currentPassword))) {
         conn.send({ type: 'change-password-fail', reason: 'incorrect-current-password' });
         return;
       }
-      if (newPassword.length < 4) {
+      if (newPassword.length < passwords.MIN_NEW_LENGTH) {
         conn.send({ type: 'change-password-fail', reason: 'too-short' });
         return;
       }
-      if (AGENTS.some((a) => a.id !== agentId && a.password === newPassword)) {
+      if (await passwords.find(AGENTS.filter((a) => a.id !== agentId), newPassword)) {
         conn.send({ type: 'change-password-fail', reason: 'in-use' });
         return;
       }
-      agent.password = newPassword;
+      await setPassword(agent, newPassword);
       const persisted = await saveAgents();
       conn.send({ type: 'change-password-ok', persisted, persistenceConfigured: store.configured });
       return;
@@ -3915,9 +3943,11 @@ const server = http.createServer((req, res) => {
     readJsonBody(req).then(async (body) => {
       const pw = String(body.password || '');
       const roles = [];
-      if (pw && ADMINS.some((a) => a.password === pw)) roles.push('admin');
-      if (pw && AGENTS.some((a) => a.password === pw)) roles.push('agent');
-      const gate = security.attempt(security.clientIp(req), pw, roles.length > 0);
+      const { result: gate } = await security.check(security.clientIp(req), pw, async () => {
+        if (await passwords.find(ADMINS, pw)) roles.push('admin');
+        if (await passwords.find(AGENTS, pw)) roles.push('agent');
+        return roles.length;
+      });
       if (gate === 'blocked') { sendJson(res, 429, { error: 'too_many_attempts' }); return; }
       if (!roles.length) await new Promise((r) => setTimeout(r, 800));
       sendJson(res, 200, { roles });
@@ -4081,6 +4111,7 @@ async function main() {
   }
 
   AGENTS = await store.loadAgents(AGENTS);
+  const agentsLoaded = !store.configured || store.getStatus().connected;
   const { agents: migratedAgents, changed: agentsMigrated } = migrateAgentRecords(AGENTS);
   AGENTS = migratedAgents;
   if (agentsMigrated) {
@@ -4088,6 +4119,7 @@ async function main() {
     await saveAgents();
   }
   KIOSKS = await store.loadKiosks(KIOSKS);
+  const kiosksLoaded = !store.configured || store.getStatus().connected;
   const { kiosks: migratedKiosks, changed: kiosksMigrated } = migrateKioskRecords(KIOSKS);
   KIOSKS = migratedKiosks;
   if (kiosksMigrated) {
@@ -4109,6 +4141,7 @@ async function main() {
   // anything, see readLocalAdminsFile() above) is what tells them apart
   // from an already-migrated install with no Redis.
   const redisAdmins = await store.loadAdmins();
+  const adminsLoaded = !store.configured || store.getStatus().connected;
   if (redisAdmins) {
     ADMINS = redisAdmins;
   } else if (!adminsFileExisted) {
@@ -4116,6 +4149,14 @@ async function main() {
     ADMINS = [{ id: crypto.randomUUID(), name: 'Admin', password: legacyPassword }];
     console.log('[admins] migrated the existing admin password into the new named-admin-accounts scheme (account name: "Admin") — add more from User Management.');
     await saveAdmins();
+  }
+  // If storage could not be read we are holding the local seed data: hash it in
+  // memory, but never write it back over the real accounts.
+  for (const [label, list, loaded, save] of [['agent', AGENTS, agentsLoaded, saveAgents], ['kiosk', KIOSKS, kiosksLoaded, saveKiosks], ['admin', ADMINS, adminsLoaded, saveAdmins]]) {
+    const n = await hashStoredPasswords(list);
+    if (!n) continue;
+    if (loaded) await save();
+    console.log(`[passwords] hashed ${n} ${label} password(s)${loaded ? '' : ' in memory only (storage unreachable)'}`);
   }
   CONFIG = await store.loadConfig(CONFIG);
   await push.init();

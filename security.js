@@ -70,6 +70,36 @@ function attempt(ip, password, valid) {
   return 'wrong';
 }
 
+const queues = new Map(); // address -> { tail, waiting }
+
+/**
+ * Runs a slow password check under the limit. `verify` resolves to the matching
+ * account (or anything truthy) and is not run at all for a blocked address.
+ * Checks from one address run one at a time, so firing many guesses at once
+ * can't slip past the count. Returns { result: 'ok' | 'wrong' | 'blocked', match }.
+ */
+async function check(ip, password, verify) {
+  if (!password) return { result: 'wrong', match: null };
+  const fp = fingerprint(password);
+  const known = () => knownGood.get(ip)?.has(fp);
+  const run = async () => {
+    const seen = failures.get(ip);
+    const recent = seen ? [...seen.values()].filter((t) => Date.now() - t <= WINDOW_MS).length : 0;
+    if (recent >= MAX_DISTINCT_FAILURES && !known()) return { result: 'blocked', match: null };
+    const match = await verify();
+    const result = attempt(ip, password, !!match);
+    return { result, match: result === 'ok' ? match : null };
+  };
+  if (known()) return run(); // signed-in staff never wait behind someone else's guesses
+  let q = queues.get(ip);
+  if (!q) queues.set(ip, (q = { tail: Promise.resolve(), waiting: 0 }));
+  if (q.waiting >= 30) return { result: 'blocked', match: null };
+  q.waiting += 1;
+  const mine = q.tail.then(run);
+  q.tail = mine.catch(() => {});
+  try { return await mine; } finally { if ((q.waiting -= 1) === 0) queues.delete(ip); }
+}
+
 setInterval(() => {
   const now = Date.now();
   for (const [ip, seen] of failures) if ([...seen.values()].every((t) => now - t > WINDOW_MS)) failures.delete(ip);
@@ -106,4 +136,4 @@ function urlIsReadable(url) {
   try { decodeURIComponent(new URL(url, 'http://x').pathname); decodeURIComponent(String(url).split('?')[0]); return true; } catch { return false; }
 }
 
-module.exports = { clientIp, attempt, signedRecordingUrl, validRecordingLink, setSecurityHeaders, urlIsReadable };
+module.exports = { clientIp, attempt, check, signedRecordingUrl, validRecordingLink, setSecurityHeaders, urlIsReadable };

@@ -237,7 +237,7 @@ function renderAgents(agents) {
     }).join('');
     row.innerHTML = `
       <div class="agent-row-top">
-        <div><span class="agent-name">${escapeHtml(a.name)}</span><span class="agent-secret">Password ${escapeHtml(a.password)}</span></div>
+        <div><span class="agent-name">${escapeHtml(a.name)}</span></div>
         <div class="agent-row-actions">
           <button type="button" class="btn-small btn-change-password">Change password</button>
           <button class="agent-remove-btn" data-id="${escapeHtml(a.id)}">Remove</button>
@@ -306,7 +306,7 @@ function renderKiosks(kiosks, groups) {
       .join('');
     row.innerHTML = `
       <div class="agent-row-top">
-        <div><span class="agent-name">${escapeHtml(k.name)}</span><span class="agent-secret">Password ${escapeHtml(k.password)}</span></div>
+        <div><span class="agent-name">${escapeHtml(k.name)}</span></div>
         <div class="agent-row-actions">
           <button type="button" class="btn-small btn-change-password">Change password</button>
           <button class="agent-remove-btn" data-id="${escapeHtml(k.id)}">Remove</button>
@@ -446,7 +446,7 @@ function renderAdmins(admins, meId) {
         : '';
     row.innerHTML = `
       <div class="agent-row-top">
-        <div><span class="agent-name">${escapeHtml(a.name)}${isMe ? ' <span class="lang-chip active" style="cursor:default">you</span>' : ''}</span><span class="agent-secret">Password ${escapeHtml(a.password)}</span></div>
+        <div><span class="agent-name">${escapeHtml(a.name)}${isMe ? ' <span class="lang-chip active" style="cursor:default">you</span>' : ''}</span></div>
         <div class="agent-row-actions">
           <button type="button" class="btn-small btn-change-password">Change password</button>
           <button class="agent-remove-btn" data-id="${escapeHtml(a.id)}" ${removeDisabled ? 'disabled' : ''} title="${escapeHtml(removeTitle)}">Remove</button>
@@ -507,8 +507,8 @@ function renderResetRequests(requests) {
       row.querySelector('.btn-set').addEventListener('click', async () => {
         const input = row.querySelector('.reset-new-password');
         const newPassword = input.value.trim();
-        if (!newPassword || newPassword.length < 4) {
-          alert('Enter a new password of at least 4 characters.');
+        if (!newPassword || newPassword.length < 8) {
+          alert('Enter a new password of at least 8 characters.');
           return;
         }
         try {
@@ -1664,8 +1664,8 @@ document.getElementById('add-kiosk-form').addEventListener('submit', async (e) =
     errEl.classList.remove('hidden');
     return;
   }
-  if (password.length < 4) {
-    errEl.textContent = 'Password must be at least 4 characters.';
+  if (password.length < 8) {
+    errEl.textContent = 'Password must be at least 8 characters.';
     errEl.classList.remove('hidden');
     return;
   }
@@ -1713,8 +1713,8 @@ document.getElementById('add-admin-form').addEventListener('submit', async (e) =
     errEl.classList.remove('hidden');
     return;
   }
-  if (password.length < 4) {
-    errEl.textContent = 'Password must be at least 4 characters.';
+  if (password.length < 8) {
+    errEl.textContent = 'Password must be at least 8 characters.';
     errEl.classList.remove('hidden');
     return;
   }
@@ -1773,8 +1773,8 @@ document.getElementById('change-password-form').addEventListener('submit', async
     errEl.classList.remove('hidden');
     return;
   }
-  if (newPassword.length < 4) {
-    errEl.textContent = 'New password must be at least 4 characters.';
+  if (newPassword.length < 8) {
+    errEl.textContent = 'New password must be at least 8 characters.';
     errEl.classList.remove('hidden');
     return;
   }
@@ -1823,8 +1823,8 @@ document.getElementById('change-user-password-form').addEventListener('submit', 
   errEl.classList.add('hidden');
   okEl.classList.add('hidden');
   const password = document.getElementById('cup-new').value.trim();
-  if (!password || password.length < 4) {
-    errEl.textContent = 'Password must be at least 4 characters.';
+  if (!password || password.length < 8) {
+    errEl.textContent = 'Password must be at least 8 characters.';
     errEl.classList.remove('hidden');
     return;
   }

@@ -247,7 +247,7 @@
             <h3>Add admin</h3>
             <div class="add-agent-row">
               <input id="new-admin-name" type="text" placeholder="Name" maxlength="60" />
-              <input id="new-admin-password" type="text" placeholder="Password" maxlength="60" />
+              <input id="new-admin-password" type="text" placeholder="Password (8+ characters)" maxlength="60" />
               <button type="submit" class="btn btn-primary">Add</button>
             </div>
             <p id="add-admin-error" class="error hidden"></p>
@@ -269,7 +269,7 @@
             <h3>Add agent</h3>
             <div class="add-agent-row">
               <input id="new-agent-name" type="text" placeholder="Name" maxlength="60" />
-              <input id="new-agent-password" type="text" placeholder="Password" maxlength="60" />
+              <input id="new-agent-password" type="text" placeholder="Password (8+ characters)" maxlength="60" />
               <button type="submit" class="btn btn-primary">Add</button>
             </div>
             <p class="sub-tight">Which language(s) can they take calls in?</p>
@@ -302,7 +302,7 @@
             <h3>Add kiosk</h3>
             <div class="add-agent-row">
               <input id="new-kiosk-name" type="text" placeholder="Name (e.g. Lobby)" maxlength="60" />
-              <input id="new-kiosk-password" type="text" placeholder="Password" maxlength="60" />
+              <input id="new-kiosk-password" type="text" placeholder="Password (8+ characters)" maxlength="60" />
               <button type="submit" class="btn btn-primary">Add</button>
             </div>
             <p id="add-kiosk-error" class="error hidden"></p>
@@ -551,7 +551,7 @@
       <p class="sub">Set a new password for this <span id="cup-kind">agent</span>. They'll need it the next time they sign in.</p>
       <div class="modal-field">
         <label for="cup-new">New password</label>
-        <input id="cup-new" type="text" autocomplete="off" maxlength="60" placeholder="At least 4 characters" />
+        <input id="cup-new" type="text" autocomplete="off" maxlength="60" placeholder="At least 8 characters" />
       </div>
       <p id="cup-error" class="error hidden"></p>
       <p id="cup-success" class="hint hidden"></p>

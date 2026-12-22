@@ -894,7 +894,7 @@ function handleServerMessage(msg) {
       const errEl = document.getElementById('change-password-error');
       const messages = {
         'incorrect-current-password': 'Current password is incorrect.',
-        'too-short': 'New password must be at least 4 characters.',
+        'too-short': 'New password must be at least 8 characters.',
         'in-use': 'That password is already in use by another agent.',
       };
       errEl.textContent = messages[msg.reason] || 'Could not update password.';
@@ -1758,8 +1758,8 @@ document.getElementById('change-password-form').addEventListener('submit', (e) =
     errEl.classList.remove('hidden');
     return;
   }
-  if (newPassword.length < 4) {
-    errEl.textContent = 'New password must be at least 4 characters.';
+  if (newPassword.length < 8) {
+    errEl.textContent = 'New password must be at least 8 characters.';
     errEl.classList.remove('hidden');
     return;
   }
