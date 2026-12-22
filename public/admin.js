@@ -2098,15 +2098,48 @@ function renderLiveStatus() {
     ['call', 'On a call', c.onCall, 'Counted separately'],
     ['offline', 'Offline', c.offline, 'Signed out'],
   ];
-  document.getElementById('live-counts').innerHTML = tiles.map(([k, label, v, note]) =>
-    `<div class="live-count"><div class="live-count-label"><span class="live-count-dot" style="background:${k === 'call' ? '#7aa2ff' : STATUS_COLORS[k]}"></span>${label}</div><div class="live-count-value">${v}</div><div class="live-count-note">${note}</div></div>`).join('');
-  const rows = liveStatus.agents.map((a) => `<tr>
+  const host = document.getElementById('live-counts');
+  const focused = host.contains(document.activeElement) ? document.activeElement.dataset.live : null;
+  host.innerHTML = tiles.map(([k, label, v, note]) =>
+    `<button type="button" class="live-count" data-live="${k}" aria-haspopup="dialog"><span class="live-count-label"><span class="live-count-dot" style="background:${k === 'call' ? '#7aa2ff' : STATUS_COLORS[k]}"></span>${label}</span><span class="live-count-value">${v}</span><span class="live-count-note">${note}</span></button>`).join('');
+  if (focused) host.querySelector(`[data-live="${focused}"]`)?.focus();
+  renderLiveList(); // keeps an open pop-up current
+}
+
+let liveListKind = null; // 'online' | 'busy' | 'call' | 'offline' while the pop-up is open
+
+function renderLiveList() {
+  if (!liveListKind || !liveStatus) return;
+  const label = liveListKind === 'call' ? 'On a call' : STATUS_LABELS[liveListKind];
+  const list = liveStatus.agents.filter((a) => (liveListKind === 'call' ? a.onCall : a.status === liveListKind));
+  document.getElementById('live-list-title').textContent = `${label} · ${list.length} agent${list.length === 1 ? '' : 's'}`;
+  const rows = list.map((a) => `<tr>
     <td><div class="live-agent">${avatarHtml(a, 36)}<span>${escapeHtml(a.name)}</span></div></td>
     <td><span class="status-pill ${a.status}">${STATUS_LABELS[a.status]}</span>${a.onCall ? '<span class="call-chip">On a call</span>' : ''}</td>
     <td class="live-since">${escapeHtml(sinceText(a))}</td>
     <td class="num"><strong>${escapeHtml(formatBusyDuration(a.busyTodaySeconds))}</strong></td></tr>`).join('');
-  document.getElementById('live-agents').innerHTML = `<table class="live-table"><thead><tr><th>Agent</th><th>Status</th><th>In this status</th><th class="num">Busy today</th></tr></thead><tbody>${rows || '<tr><td colspan="4">No agents on the roster yet.</td></tr>'}</tbody></table>`;
+  document.getElementById('live-list-rows').innerHTML = list.length
+    ? `<table class="live-table"><thead><tr><th>Agent</th><th>Status</th><th>In this status</th><th class="num">Busy today</th></tr></thead><tbody>${rows}</tbody></table>`
+    : '<p class="stats-hint">No agents in this status right now.</p>';
 }
+
+function closeLiveList() {
+  const kind = liveListKind;
+  liveListKind = null;
+  document.getElementById('live-list-modal').classList.add('hidden');
+  if (kind) document.querySelector(`#live-counts [data-live="${kind}"]`)?.focus();
+}
+document.getElementById('live-counts').addEventListener('click', (e) => {
+  const tile = e.target.closest('[data-live]');
+  if (!tile) return;
+  liveListKind = tile.dataset.live;
+  renderLiveList();
+  document.getElementById('live-list-modal').classList.remove('hidden');
+  document.getElementById('btn-close-live-list').focus();
+});
+document.getElementById('btn-close-live-list').addEventListener('click', closeLiveList);
+document.getElementById('live-list-modal').addEventListener('click', (e) => { if (e.target.id === 'live-list-modal') closeLiveList(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && liveListKind) closeLiveList(); });
 
 function renderBusyKpis() {
   if (!liveStatus) return;

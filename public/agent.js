@@ -1381,12 +1381,22 @@ function startRecording(callId) {
 }
 
 async function uploadRecordingChunk(callId, seq, blob, mimeType, token) {
-  await fetch(`/api/recordings/chunk?callId=${encodeURIComponent(callId)}&seq=${seq}`, {
+  const res = await fetch(`/api/recordings/chunk?callId=${encodeURIComponent(callId)}&seq=${seq}`, {
     method: 'POST',
     headers: { 'Content-Type': mimeType || 'video/webm', 'X-Upload-Token': token || '' },
     body: blob,
   });
+  if (!res.ok && !recordingUploadWarned.has(callId)) {
+    recordingUploadWarned.add(callId);
+    const note = document.createElement('div');
+    note.setAttribute('role', 'alert');
+    note.textContent = 'This call is not being recorded: the server refused the upload. Reload this page before the next call. (click to close)';
+    note.style.cssText = 'position:fixed;top:16px;left:50%;transform:translateX(-50%);z-index:9999;max-width:90%;padding:12px 18px;border-radius:8px;background:#b91c1c;color:#fff;cursor:pointer;';
+    note.onclick = () => note.remove();
+    document.body.appendChild(note);
+  }
 }
+const recordingUploadWarned = new Set();
 
 /** Stops the active recording (if any) and uploads/finalizes it — fire-and-forget, called from endActiveCallUI(). */
 function stopRecording() {

@@ -661,6 +661,9 @@ async function clearTestData() {
     await redisCommand(['DEL', CHAT_IDS_KEY]);
     for (const id of ratingIds) await redisCommand(['DEL', ratingKey(id)]);
     await redisCommand(['DEL', RATING_IDS_KEY]);
+    const recordingIds = (await redisCommand(['SMEMBERS', RECORDING_IDS_KEY])) || [];
+    for (const id of recordingIds) await redisCommand(['DEL', recordingKey(id)]);
+    await redisCommand(['DEL', RECORDING_IDS_KEY]);
 
     connected = true;
     return { ...counts, configured: true };
@@ -668,6 +671,58 @@ async function clearTestData() {
     connected = false;
     console.error('[store] could not clear test data from Redis:', err.message);
     return { ...counts, configured: true, error: err.message };
+  }
+}
+
+// ---- Recording index -------------------------------------------------------
+// Which recording belongs to which call. One key per recording (like ratings),
+// so saving one can never overwrite the others. The video itself is in R2 or
+// on local disk; this is only the list that makes the dashboard links appear.
+const RECORDING_IDS_KEY = 'vfd:recording:ids';
+const recordingKey = (id) => `vfd:recording:${id}`;
+const recordingId = (entry) => entry.filename || entry.key;
+
+async function loadRecordings() {
+  if (!configured) return [];
+  try {
+    const ids = (await redisCommand(['SMEMBERS', RECORDING_IDS_KEY])) || [];
+    const out = [];
+    for (const id of ids) {
+      const raw = await redisCommand(['GET', recordingKey(id)]);
+      if (raw) out.push(JSON.parse(raw));
+    }
+    connected = true;
+    return out;
+  } catch (err) {
+    connected = false;
+    console.error('[store] could not load the recording list from Redis:', err.message);
+    return [];
+  }
+}
+
+async function persistRecording(entry) {
+  if (!configured) return false;
+  try {
+    await redisCommand(['SET', recordingKey(recordingId(entry)), JSON.stringify(entry)]);
+    await redisCommand(['SADD', RECORDING_IDS_KEY, recordingId(entry)]);
+    connected = true;
+    return true;
+  } catch (err) {
+    connected = false;
+    console.error('[store] could not save a recording entry to Redis, its link will be lost on the next restart:', err.message);
+    return false;
+  }
+}
+
+async function deleteRecordingEntry(entry) {
+  if (!configured) return false;
+  try {
+    await redisCommand(['SREM', RECORDING_IDS_KEY, recordingId(entry)]);
+    await redisCommand(['DEL', recordingKey(recordingId(entry))]);
+    return true;
+  } catch (err) {
+    console.error('[store] could not remove a recording entry from Redis:', err.message);
+    return false;
   }
 }
 
@@ -708,6 +763,9 @@ module.exports = {
   persistKiosks,
   loadKioskGroups,
   persistKioskGroups,
+  loadRecordings,
+  persistRecording,
+  deleteRecordingEntry,
   loadAdminPassword,
   persistAdminPassword,
   loadAdmins,

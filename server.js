@@ -1718,7 +1718,7 @@ async function computeAgentDetail(agent, from, to) {
   // one at a time, so a long-serving agent's full history doesn't turn this
   // into a slow serial chain of R2 round trips.
   const calls = await Promise.all(
-    entries.map(async (e) => ({ ...e, recording: await recordingForCall(e.callId), rating: ratingForCall(e.callId) }))
+    entries.map(async (e) => ({ ...e, recording: await recordingForCall(e), rating: ratingForCall(e.callId) }))
   );
   return {
     agent: { id: agent.id, name: agent.name },
@@ -1939,6 +1939,7 @@ async function pruneOldRecordings() {
       try {
         if (entry.backend === 'r2') await r2.deleteObject(entry.key);
         else await fs.promises.unlink(path.join(RECORDINGS_DIR, entry.filename)).catch(() => {});
+        await store.deleteRecordingEntry(entry);
         removed += 1;
       } catch (err) {
         console.error('[recordings] could not delete an expired recording, will retry:', err.message);
@@ -1968,11 +1969,17 @@ const RECORDING_URL_TTL_SECONDS = 60 * 60;
  * index except via deleteObject() cleanup, so this only fires on outside
  * deletion), or null if there isn't one (yet, or ever).
  */
-async function recordingForCall(callId) {
+async function recordingForCall(call) {
   // Recordings finish uploading slightly after the call itself ends (the
   // agent's browser has to flush the last chunk), so the most recent call
   // in the log may briefly have no recording here yet.
-  const entry = recordingsIndex.find((r) => r.callId === callId);
+  // Older history can hold the same call number twice (numbering used to
+  // restart with the server), so the recording must also fall within the call.
+  const from = call.answeredAt ? call.answeredAt - 60000 : 0;
+  const to = call.endedAt ? call.endedAt + 60000 : Infinity;
+  const entry = recordingsIndex
+    .filter((r) => r.callId === call.callId && (!r.startedAt || (r.startedAt >= from && r.startedAt <= to)))
+    .sort((a, b) => Math.abs((a.startedAt || 0) - (call.answeredAt || 0)) - Math.abs((b.startedAt || 0) - (call.answeredAt || 0)))[0];
   if (!entry) return null;
 
   if (entry.backend === 'r2') {
@@ -2096,6 +2103,7 @@ async function handleRecordingChunk(req, res, urlObj) {
   }
 
   if (!uploadAllowed(req, callId)) {
+    console.warn(`[recordings] refused an upload for call ${callId}: ${req.headers['x-upload-token'] ? 'token not recognised' : 'no token (agent page out of date, reload it)'}`);
     req.resume();
     sendJson(res, 403, { error: 'not allowed to upload for this call' });
     return;
@@ -2185,11 +2193,14 @@ async function handleRecordingFinish(req, res) {
       const key = `recordings/${rec.filename}`;
       await r2.putObject(key, buffer, rec.mimeType);
       fs.unlink(localPath, () => {}); // uploaded — the local copy was only a staging buffer
-      recordingsIndex.push({
+      const saved = {
         callId, key, mimeType: rec.mimeType, bytes: rec.bytes,
         startedAt: rec.startedAt, finishedAt: Date.now(), backend: 'r2',
-      });
+      };
+      recordingsIndex.push(saved);
       saveRecordingsIndex();
+      await store.persistRecording(saved);
+      console.log(`[recordings] saved call ${callId} to ${saved.backend} (${saved.bytes} bytes)`);
       sendJson(res, 200, { ok: true, recorded: true, backend: 'r2' });
       return;
     } catch (err) {
@@ -2199,11 +2210,14 @@ async function handleRecordingFinish(req, res) {
     }
   }
 
-  recordingsIndex.push({
+  const saved = {
     callId, filename: rec.filename, mimeType: rec.mimeType, bytes: rec.bytes,
     startedAt: rec.startedAt, finishedAt: Date.now(), backend: 'local',
-  });
+  };
+  recordingsIndex.push(saved);
   saveRecordingsIndex();
+  await store.persistRecording(saved);
+  console.log(`[recordings] saved call ${callId} to ${saved.backend} (${saved.bytes} bytes)`);
   sendJson(res, 200, { ok: true, recorded: true, backend: 'local' });
 }
 
@@ -3799,7 +3813,7 @@ function handleAgentConnection(conn) {
       // (Configuration > Recordings) is on. Calls are recorded either way.
       const showRecordings = CONFIG.agentsCanPlayRecordings === true;
       const entries = await Promise.all(
-        callLog.slice(-50).reverse().map(async (e) => ({ ...e, recording: showRecordings ? await recordingForCall(e.callId) : null, rating: ratingForCall(e.callId) }))
+        callLog.slice(-50).reverse().map(async (e) => ({ ...e, recording: showRecordings ? await recordingForCall(e) : null, rating: ratingForCall(e.callId) }))
       );
       conn.send({ type: 'call-log', entries });
       return;
@@ -4098,6 +4112,17 @@ setInterval(() => {
 // login or admin dashboard view already sees the real, durable state.
 // ======================================================================
 
+/** The list on local disk is wiped by a redeploy on most hosts; Redis keeps the lasting copy. */
+async function restoreRecordingsIndex() {
+  const id = (r) => r.filename || r.key;
+  const stored = await store.loadRecordings();
+  const known = new Set(stored.map(id));
+  const localOnly = recordingsIndex.filter((r) => !known.has(id(r)));
+  for (const r of localOnly) await store.persistRecording(r);
+  recordingsIndex = [...stored, ...localOnly].sort((a, b) => (a.finishedAt || 0) - (b.finishedAt || 0));
+  console.log(`[recordings] ${recordingsIndex.length} recording(s) on file; storage: ${r2.configured ? 'R2' : 'this server\'s local disk (lost on restart or redeploy, see README)'}`);
+}
+
 async function main() {
   if (store.configured) {
     const connected = await store.checkConnection();
@@ -4168,6 +4193,11 @@ async function main() {
   kchatHistoryPrune();
   for (const c of await store.loadChats()) chatConversations.set(c.id, c);
   for (const r of await store.loadRatings()) ratings.set(r.callId, r);
+  await restoreRecordingsIndex();
+  // Carry call numbering on from history so a new call never reuses an old number.
+  for (const id of [...callLog, ...missedCallLog, ...recordingsIndex].map((e) => Number(e.callId)).concat([...ratings.keys()].map(Number))) {
+    if (id >= nextCallId) nextCallId = id + 1;
+  }
 
   if (turn.configured) {
     console.log('[turn] Cloudflare TURN configured — calls will use it to connect across networks that block direct peer-to-peer.');

@@ -213,6 +213,10 @@ a couple of seconds' worth of chunks at a time as the call happens.
   appear — the last few seconds of video have to finish uploading first).
 - Recordings are `.webm` files (video + audio) saved under `recordings/`
   next to `server.js`, indexed in `recordings/index.json`.
+  When Upstash Redis is configured, the index is also saved there, so the
+  dashboard links survive restarts and redeploys. The video files themselves
+  only survive if R2 is configured; with local disk only, a redeploy removes
+  them and the link shows "Recording no longer available".
 - **Filenames read as `agent-kiosk-ddmmyyyy-hhmm.webm`** — e.g.
   `Alex-PoolDeck-28092026-1453.webm` — so a recording is identifiable at a
   glance in a file browser or the R2 dashboard, without having to open the
